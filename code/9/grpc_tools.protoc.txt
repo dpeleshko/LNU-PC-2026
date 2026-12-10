@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package orders;
+
+// Опис сервісу та його RPC-методів (Unary та Server Streaming)
+service OrderService {
+  // Класичний запит-відповідь (Unary RPC)
+  rpc GetOrder (OrderRequest) returns (OrderResponse);
+
+  // Потокова передача статусів по тому самому HTTP/2 з'єднанню (Server Streaming)
+  rpc TrackOrderStream (OrderRequest) returns (stream OrderStatusEvent);
+}
+
+message OrderRequest {
+  int64 order_id = 1;
+}
+
+message OrderResponse {
+  int64 order_id = 1;
+  string customer_name = 2;
+  double total_amount = 3;
+  repeated string items = 4;
+}
+
+message OrderStatusEvent {
+  int64 order_id = 1;
+  string status = 2;
+  int64 timestamp = 3;
+}

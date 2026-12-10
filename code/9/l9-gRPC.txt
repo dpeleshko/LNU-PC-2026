@@ -1,0 +1,55 @@
+(Генерація Python-коду з контракту виконується командою: python -m grpc_tools.protoc -I. --python_out=. --grpc_python_out=. order_service.proto)
+
+
+Цей приклад на Python реалізує gRPC-сервіс OrderService та клієнт поверх HTTP/2 і бінарного формату Protobuf, демонструючи звичайний запит-відповідь (Unary RPC), потокову передачу подій від сервера (Server Streaming RPC) та порівняння розміру серіалізованих даних із JSON.
+
+Нижче — розширене текстове пояснення кожного блоку коду.
+
+1. Імпорти та згенеровані з .proto модулі
+json та time — стандартні модулі Python для формування JSON-представлення (для порівняння обсягу даних) та пауз/часових міток під час стримінгу.
+
+concurrent.futures — надає ThreadPoolExecutor, який використовується gRPC-сервером для обробки вхідних запитів у пулі потоків.
+
+grpc — основна бібліотека gRPC для Python, що керує HTTP/2-каналами, потоками та сервером.
+
+order_service_pb2 та order_service_pb2_grpc — модулі, згенеровані компілятором protoc із контракту order_service.proto:
+
+order_service_pb2 містить класи повідомлень Protobuf (OrderRequest, OrderResponse, OrderStatusEvent) із методами бінарної серіалізації/десеріалізації.
+
+order_service_pb2_grpc містить базовий клас сервісу (OrderServiceServicer), функцію реєстрації на сервері (add_OrderServiceServicer_to_server) та клієнтський stub (OrderServiceStub).
+
+2. Серверна реалізація (OrderServiceServicer та serve())
+OrderServiceServicer успадковує згенерований клас сервісу та реалізує два RPC-методи:
+
+GetOrder(self, request, context) — Unary RPC. Приймає об'єкт OrderRequest (з полем order_id) і повертає один об'єкт OrderResponse із даними замовлення (order_id, customer_name, total_amount, items).
+
+TrackOrderStream(self, request, context) — Server Streaming RPC. Замість return використовує генератор yield, послідовно відправляючи клієнту чотири події OrderStatusEvent (CREATED, PAID, PACKED, SHIPPED) з поточною міткою часу (int(time.time())) та невеликою паузою 0.1 с між подіями — усе в межах одного відкритого HTTP/2-потоку.
+
+serve():
+
+Створює екземпляр grpc.server із пулом потоків ThreadPoolExecutor(max_workers=4).
+
+Підключає реалізацію OrderServiceServicer до сервера та відкриває нешифрований порт [::]:50051 (add_insecure_port).
+
+Запускає сервер через server.start() і повертає його об'єкт.
+
+3. Клієнт, порівняння Protobuf vs JSON та точка входу (run_client() і __main__)
+Канал і Stub (run_client()):
+
+Контекстний менеджер with grpc.insecure_channel("localhost:50051") as channel: створює канал зв'язку поверх HTTP/2 і автоматично закриває його після виходу з блоку.
+
+stub = order_service_pb2_grpc.OrderServiceStub(channel) створює клієнтський stub, через методи якого виклики виглядають як локальні виклики функцій.
+
+Unary виклик і порівняння розміру (Protobuf проти JSON):
+
+stub.GetOrder(order_service_pb2.OrderRequest(order_id=1042)) виконує віддалений виклик і повертає об'єкт response.
+
+response.SerializeToString() серіалізує повідомлення у компактний бінарний формат Protobuf (без повторення текстових ключів полів).
+
+Для порівняння ті самі дані пакуються у словник, перетворюються на рядок через json.dumps(...) і кодуються в UTF-8 байти (.encode("utf-8")). Вивід len(protobuf_bytes) і len(json_bytes) наочно показує, наскільки меншим за обсягом є бінарний Protobuf порівняно з текстовим JSON.
+
+Читання потоку подій (TrackOrderStream):
+
+Цикл for event in stub.TrackOrderStream(...): ітерується по подіях OrderStatusEvent, які надходять зі сервера у міру їх генерації по тому самому HTTP/2-з'єднанню.
+
+Життєвий цикл у if __name__ == "__main__":: запускає сервер, виконує run_client() і в блоці finally гарантовано зупиняє сервер (grpc_server.stop(0)).
